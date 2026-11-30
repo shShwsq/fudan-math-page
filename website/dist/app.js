@@ -67,7 +67,7 @@ function account(mode){
  if(state.user){
   const u=state.user;
   const binding=u.localEdit?'<p>本机编辑已启用，可直接编辑和发布。正式网站仍需验证复旦邮箱。</p>':u.emailVerified?'<p>邮箱已验证：'+e(u.email)+'</p>':'<p>绑定并验证复旦邮箱后即可编辑和发布。原有资料与历史保留。</p><form><label>复旦邮箱<input name="email" type="email" autocomplete="email" maxlength="254" required value="'+e(u.email||'')+'"></label><label>当前密码<input name="password" type="password" autocomplete="current-password" minlength="8" maxlength="200" required></label><button class="primary" type="submit">绑定并发送验证邮件</button></form>'+(u.email?button('重发验证邮件','resend-verification'):'')+mailHint;
-  modal(u.username,'<p>'+e(u.role==='admin'?'管理员':'注册用户')+'</p>'+binding+'<div class="form-actions">'+button('找回密码','forgot-password')+button('退出登录','logout')+'</div>',async f=>{const out=await api('/auth/bind-email','POST',Object.fromEntries(f));state.user=out.user;await render();modal('验证邮箱','<p>'+e(out.message)+'</p>'+mailHint)});return;
+  modal(u.username,'<p>'+e(u.role==='admin'?'管理员':'注册用户')+'</p>'+binding+'<div class="form-actions">'+button('修改用户名','change-username')+button('找回密码','forgot-password')+button('退出登录','logout')+'</div>',async f=>{const out=await api('/auth/bind-email','POST',Object.fromEntries(f));state.user=out.user;await render();modal('验证邮箱','<p>'+e(out.message)+'</p>'+mailHint)});return;
  }
  const register=mode==='register';
  modal(register?'注册':'登录','<form><label>用户名<input name="username" autocomplete="username" minlength="2" maxlength="40" required></label>'+(register?'<label>复旦邮箱<input name="email" type="email" autocomplete="email" maxlength="254" required></label><small>允许邮箱：'+e((state.emailDomains||[]).join('、'))+'</small>':'')+'<label>密码<input name="password" type="password" autocomplete="'+(register?'new-password':'current-password')+'" minlength="8" maxlength="200" required></label>'+(register?mailHint:'')+'<div class="form-actions"><button class="primary" type="submit">'+(register?'注册并发送验证邮件':'登录')+'</button>'+button(register?'已有账号，登录':'注册账号',register?'login':'register')+(!register?button('忘记密码','forgot-password'):'')+'</div></form>',async f=>{
@@ -392,6 +392,12 @@ document.addEventListener('click',async ev=>{
   else if(['account','login','register'].includes(action))account(action==='register'?'register':'login');
   else if(action==='forgot-password')account('forgot');
   else if(action==='resend-verification'){const out=await api('/auth/resend-verification','POST');modal('验证邮箱','<p>'+e(out.message)+'</p>')}
+   else if(action==='change-username'){
+    if(!state.user)return account('login');
+    modal('修改用户名','<form><label>新用户名<input name="username" autocomplete="username" minlength="2" maxlength="40" required value="'+e(state.user.username)+'"></label><label>当前密码<input name="password" type="password" autocomplete="current-password" minlength="8" maxlength="200" required></label><small>用户名每 30 天只能修改一次；你的历史记录会同步显示新用户名，管理员可通过邮箱识别账号。</small><button class="primary" type="submit">保存新用户名</button></form>',async f=>{
+     const out=await api('/auth/update-username','POST',Object.fromEntries(f));state.user=out.user;$('.account').textContent=state.user.username;await render();modal('修改用户名','<p>'+e(out.message)+'</p>');
+    });
+   }
   else if(action==='logout'){if(dirty&&!confirm('有尚未保存的修改，确定退出吗？'))return;dirty=false;await api('/auth/logout','POST');closeModal();state.user=null;await render()}
   else if(action==='add-course')await editCourse(null,b.dataset.subject||'');
   else if(action==='edit-course')await editCourse(context.course);

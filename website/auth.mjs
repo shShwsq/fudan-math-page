@@ -97,6 +97,21 @@ export function createAuth({db,config,mailer,clock=Date.now}){
    u=userById(id);await issue(u,'verify',ctx.origin);
    return {status:201,data:{user:session(id,res),message:'请查收验证邮件，验证后即可编辑。'}};
   }
+  if(action==='update-username'){
+   const identity=requireSession(req),u=userById(identity.id);
+   if(!passwordMatches(u,b.password))throw problem(401,'当前密码不正确');
+   if(typeof b.username!=='string'||! /^[\p{L}\p{N}_-]{2,40}$/u.test(b.username.trim()))throw problem(400,'用户名需为 2–40 位文字、数字、下划线或短横线');
+   const username=b.username.trim(),key=username.normalize('NFKC').toLowerCase();
+   if(key===u.username_key)throw problem(400,'新用户名与当前用户名相同');
+   if(db.prepare('SELECT 1 FROM users WHERE username_key=?').get(key))throw problem(409,'此用户名已被使用');
+   transaction(()=>{
+    try{limit('username-change:'+u.id,1,30*86400000)}catch{throw problem(429,'修改过于频繁，用户名每 30 天只能修改一次')}
+    if(db.prepare('SELECT 1 FROM users WHERE username_key=? AND id<>?').get(key,u.id))throw problem(409,'此用户名已被使用');
+    db.prepare('UPDATE users SET username=?,username_key=? WHERE id=?').run(username,key,u.id);
+   });
+   db.prepare('DELETE FROM sessions WHERE user_id=? AND token_hash<>?').run(u.id,hash(cookie(req)));
+   return {status:200,data:{user:current(req),message:'用户名已更新，下次登录请使用新用户名。'}};
+  }
   if(action==='bind-email'){
    const identity=requireSession(req),u=userById(identity.id);
    if(u.email_verified_at)throw problem(409,'邮箱已验证；更换已验证邮箱请联系管理员');

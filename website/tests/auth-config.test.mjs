@@ -179,3 +179,32 @@ test('local editing is opt-in and refuses production, SMTP and proxy configurati
  assert.throws(()=>loadConfig({FUDAN_LOCAL_EDIT:'1',FUDAN_MAIL_MODE:'smtp'}));
  assert.throws(()=>loadConfig({FUDAN_LOCAL_EDIT:'1',FUDAN_MODE:'production',FUDAN_PUBLIC_ORIGIN:'https://math.example.test',FUDAN_TRUSTED_PROXIES:'127.0.0.1'}));
 });
+
+test('username change requires the current password, enforces uniqueness and a 30-day cooldown',async t=>{
+ let now=Date.now();const a=await start(':memory:',{clock:()=>now});t.after(async()=>{await a.close()});
+ const u=await a.register('改名前');
+ const wrong=await a.call('/auth/update-username',{method:'POST',user:u,body:{username:'改名后',password:'wrong-password-123'}});
+ assert.equal(wrong.status,401);
+ const bad=await a.call('/auth/update-username',{method:'POST',user:u,body:{username:'!!',password:'test-only-password-123'}});
+ assert.equal(bad.status,400);
+ const same=await a.call('/auth/update-username',{method:'POST',user:u,body:{username:' 改名前 ',password:'test-only-password-123'}});
+ assert.equal(same.status,400);
+ await a.register('改名后');
+ const taken=await a.call('/auth/update-username',{method:'POST',user:u,body:{username:'改名后',password:'test-only-password-123'}});
+ assert.equal(taken.status,409);
+ const ok=await a.call('/auth/update-username',{method:'POST',user:u,body:{username:'改名后2',password:'test-only-password-123'}});
+ assert.equal(ok.status,200,JSON.stringify(ok.data));assert.equal(ok.data.user.username,'改名后2');
+ assert.equal((await a.call('/auth/login',{method:'POST',body:{username:'改名后2',password:'test-only-password-123'}})).status,200);
+ assert.equal((await a.call('/auth/login',{method:'POST',body:{username:'改名前',password:'test-only-password-123'}})).status,401);
+ const again=await a.call('/auth/update-username',{method:'POST',user:u,body:{username:'再改一次',password:'test-only-password-123'}});
+ assert.equal(again.status,429);
+ now+=29*86400000;
+ const relogin=await a.call('/auth/login',{method:'POST',body:{username:'改名后2',password:'test-only-password-123'}});
+ assert.equal(relogin.status,200);
+ const fresh={...relogin.data.user,cookie:relogin.cookie};
+ const early=await a.call('/auth/update-username',{method:'POST',user:fresh,body:{username:'再改一次',password:'test-only-password-123'}});
+ assert.equal(early.status,429);
+ now+=2*86400000;
+ const later=await a.call('/auth/update-username',{method:'POST',user:fresh,body:{username:'再改一次',password:'test-only-password-123'}});
+ assert.equal(later.status,200,JSON.stringify(later.data));assert.equal(later.data.user.username,'再改一次');
+});
