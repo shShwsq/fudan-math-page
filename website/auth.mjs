@@ -105,7 +105,7 @@ export function createAuth({db,config,mailer,clock=Date.now}){
    if(key===u.username_key)throw problem(400,'新用户名与当前用户名相同');
    if(db.prepare('SELECT 1 FROM users WHERE username_key=?').get(key))throw problem(409,'此用户名已被使用');
    transaction(()=>{
-    try{limit('username-change:'+u.id,1,30*86400000)}catch{throw problem(429,'修改过于频繁，用户名每 30 天只能修改一次')}
+    try{limit('username-change:'+u.id,1,30*86400000)}catch(e){if(e.status!==429)throw e;throw problem(429,'修改过于频繁，用户名每 30 天只能修改一次')}
     if(db.prepare('SELECT 1 FROM users WHERE username_key=? AND id<>?').get(key,u.id))throw problem(409,'此用户名已被使用');
     db.prepare('UPDATE users SET username=?,username_key=? WHERE id=?').run(username,key,u.id);
    });

@@ -395,7 +395,7 @@ document.addEventListener('click',async ev=>{
    else if(action==='change-username'){
     if(!state.user)return account('login');
     modal('修改用户名','<form><label>新用户名<input name="username" autocomplete="username" minlength="2" maxlength="40" required value="'+e(state.user.username)+'"></label><label>当前密码<input name="password" type="password" autocomplete="current-password" minlength="8" maxlength="200" required></label><small>用户名每 30 天只能修改一次；你的历史记录会同步显示新用户名，管理员可通过邮箱识别账号。</small><button class="primary" type="submit">保存新用户名</button></form>',async f=>{
-     const out=await api('/auth/update-username','POST',Object.fromEntries(f));state.user=out.user;$('.account').textContent=state.user.username;await render();modal('修改用户名','<p>'+e(out.message)+'</p>');
+     const out=await api('/auth/update-username','POST',Object.fromEntries(f));state.user=out.user;await render();modal('修改用户名','<p>'+e(out.message)+'</p>');
     });
    }
   else if(action==='logout'){if(dirty&&!confirm('有尚未保存的修改，确定退出吗？'))return;dirty=false;await api('/auth/logout','POST');closeModal();state.user=null;await render()}
