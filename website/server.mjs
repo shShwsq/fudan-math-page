@@ -6,6 +6,7 @@ import {createDiffCache} from './diff-cache.mjs';
 import {createDiscussion} from './discussion.mjs';
 import {createCourseAtlas} from './course-atlas.mjs';
 import http from 'node:http';
+import zlib from 'node:zlib';
 import os from 'node:os';
 import {migratePages,initialSubjects} from './model.mjs';
 import {createCompiler,commonPackages} from './compiler.mjs';
@@ -99,6 +100,27 @@ export function createApp({dbPath,test=false,dataDir,config=loadConfig(),mailer,
   try{const parsed=JSON.parse(Buffer.concat(buffer).toString('utf8')||'{}');if(!parsed||typeof parsed!=='object'||Array.isArray(parsed))throw Error();return parsed}catch{throw problem(400,'请求内容格式不正确')}
  }
  function send(res,status,data){res.writeHead(status,{'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store'});res.end(JSON.stringify(data))}
+ // Transparent gzip for text responses (JSON API, JS/CSS/HTML). Binary types are left as-is.
+ // Compression is decided inside writeHead because headersSent is already true afterwards.
+ const enableGzip=(req,res)=>{
+  if(!/\bgzip\b/.test(req.headers['accept-encoding']||''))return res;
+  const write=res.write.bind(res),end=res.end.bind(res),head=res.writeHead.bind(res);
+  let zip=null;
+  const compressible=type=>/^(?:text\/|application\/(?:json|javascript))/.test(String(type||''));
+  res.writeHead=(status,...rest)=>{
+   const headers=rest.find(h=>h&&typeof h==='object'&&!Array.isArray(h));
+   // Responses with an exact Content-Length (media, reader HTML) keep their length;
+   // everything else text-shaped is compressed.
+   if(headers&&headers['Content-Length']===undefined&&compressible(headers['Content-Type'])){
+    headers['Content-Encoding']='gzip';delete headers['Content-Length'];headers['Vary']='Accept-Encoding';
+    zip=zlib.createGzip({level:6});zip.on('data',write);zip.on('end',end);
+   }
+   return head(status,...rest);
+  };
+  res.write=chunk=>zip?zip.write(chunk):write(chunk);
+  res.end=(chunk,...rest)=>{if(!zip)return end(chunk,...rest);if(chunk!=null)zip.write(chunk);zip.end();return res};
+  return res;
+ };
  const artifactAvailable=r=>!isPrivateRevision(r)&&(r.render_mode==='latex'?/^[a-f0-9]{64}$/.test(r.artifact||'')&&fs.existsSync(path.join(compiler.output,r.artifact+'.pdf')):r.render_mode==='markdown'?/^[a-f0-9]{64}$/.test(r.artifact||'')&&fs.existsSync(path.join(markdown.output,r.artifact,'.complete')):true);
  const recentUndo=(source,eventId,actor,reason)=>undoRecent({db,source,eventId,actor,reason,transaction,document:doc,course,parentFor,revision,documentAction,audit,recordAction,fail:(status,message)=>{throw problem(status,message)},now,artifactAvailable});
  const govern=createGovernance({db,identity,body,send,recent:(before,options)=>{diffCache.refresh();return listRecent(db,before,options)},undoRecent:recentUndo});
@@ -118,6 +140,7 @@ export function createApp({dbPath,test=false,dataDir,config=loadConfig(),mailer,
   if(method==='HEAD')res.end();else fs.createReadStream(target).pipe(res);
  }
  const server=http.createServer(async(req,res)=>{
+  if(req.method!=='HEAD')enableGzip(req,res);
   res.setHeader('X-Content-Type-Options','nosniff');res.setHeader('Referrer-Policy','same-origin');
   res.setHeader('Content-Security-Policy',"default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self' blob: data:; img-src 'self' data: https:; connect-src 'self'; worker-src 'self' blob:; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'");
   try{
@@ -148,7 +171,10 @@ export function createApp({dbPath,test=false,dataDir,config=loadConfig(),mailer,
     const target=path.resolve(base,relative);
     if(!target.startsWith(base+path.sep)||relative.includes('\0')||!fs.existsSync(target)||!fs.statSync(target).isFile())throw problem(404,'文件不存在');
     const mime={'.html':'text/html; charset=utf-8','.js':'text/javascript; charset=utf-8','.mjs':'text/javascript; charset=utf-8','.wasm':'application/wasm','.css':'text/css; charset=utf-8','.json':'application/json; charset=utf-8','.pdf':'application/pdf','.png':'image/png','.woff':'font/woff','.woff2':'font/woff2','.ttf':'font/ttf'}[path.extname(target)]||'application/octet-stream';
-    res.writeHead(200,{'Content-Type':mime,'Cache-Control':'no-cache'});if(req.method==='HEAD')res.end();else fs.createReadStream(target).pipe(res);return;
+    // /assets-version/<sha256>/ is content-addressed and never changes: allow
+    // year-long caching so KaTeX, app.js and fonts are not re-fetched per visit.
+    const immutable=p[0]==='vendor'||p[0]==='pdfjs'||(/^assets-version\/[a-f0-9]{64}\//.test(relative));
+    res.writeHead(200,{'Content-Type':mime,'Cache-Control':immutable?'public, max-age=31536000, immutable':'no-cache'});if(req.method==='HEAD')res.end();else fs.createReadStream(target).pipe(res);return;
    }
    if(!['GET','HEAD'].includes(req.method)){
     if(!String(req.headers['content-type']).startsWith('application/json'))throw problem(415,'请使用 JSON 请求');
